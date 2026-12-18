@@ -518,7 +518,7 @@ async function join () {
   function showSuccess (name) {
     shell(`<div class="success"><div class="big-emoji">🎉</div>
       <h2>${name ? esc(name) + ', ' : ''}התחברתם!</h2>
-      <p class="hint" style="margin:10px 0 22px">בוואטסאפ נפתחה לכם קבוצת <b>"אל-מחיק 🧽 · עדכונים"</b> – לשם יגיעו עדכונים. אסור לכתוב בה.<br>עכשיו בוחרים מה לגבות 👇</p>
+      <p class="hint" style="margin:10px 0 22px">בוואטסאפ נפתחה לכם קבוצת <b>"אל-מחיק 🧽 · עדכונים"</b> – לשם יגיעו עדכונים. אסור לכתוב בה או לשנות את הפרטים שלה.<br>עכשיו בוחרים מה לגבות 👇</p>
       <a class="cta block" href="/app" data-link>לממשק הניהול ←</a></div>`)
   }
 
@@ -629,7 +629,7 @@ async function dashboard () {
         <p class="hint">בוואטסאפ יש לכם קבוצה בשם <b>"אל-מחיק 🧽 · עדכונים"</b>. לשם מגיעים קודי כניסה, הודעות מהצוות ומה שתבחרו כאן:</p>
         <label class="toggle"><span class="t">🙋 בקשות הצטרפות<small>עם קישורים לאישור ולדחייה</small></span><span class="switch"><input type="checkbox" data-s="notifyRequests" ${settings.notifyRequests !== false ? 'checked' : ''}><span></span></span></label>
         <label class="toggle"><span class="t">🔗 מישהו הצטרף דרך קישור</span><span class="switch"><input type="checkbox" data-s="notifyJoins" ${settings.notifyJoins !== false ? 'checked' : ''}><span></span></span></label>
-        <div class="warn-line">⛔ אסור לכתוב בקבוצת העדכונים – כל הודעה שנכתבת שם חוסמת את החשבון.</div>
+        <div class="warn-line">⛔ אסור לכתוב בקבוצת העדכונים או לשנות את הפרטים שלה (שם, תמונה, תיאור, הגדרות) – זה חוסם את החשבון.</div>
       </div>
 
       ${data.requests?.length ? `<div class="card reqcard" id="requests">

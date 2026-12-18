@@ -6,7 +6,7 @@ import pino from 'pino'
 import makeWASocket, {
   Browsers, DisconnectReason, useMultiFileAuthState, makeCacheableSignalKeyStore,
   normalizeMessageContent, getContentType, downloadMediaMessage, jidDecode, proto, getBinaryNodeChild,
-  fetchLatestWaWebVersion
+  fetchLatestWaWebVersion, WAMessageStubType, areJidsSameUser
 } from 'baileys'
 import { SESSIONS_DIR, TMP_DIR, BOT_NAME, BACKUP_SUFFIX } from './config.js'
 import { users, backups, msgmap, contacts, events } from './db.js'
@@ -52,6 +52,20 @@ const isWriting = msg => {
   return !!t && !NOT_WRITING.includes(t)
 }
 
+// changes to the updates group's details (name, picture, description, settings) block the account,
+// just like writing there. Invite-link resets and join requests don't count.
+const S = WAMessageStubType
+const DETAIL_CHANGES = new Map([
+  [S.GROUP_CHANGE_SUBJECT, 'השם'],
+  [S.GROUP_CHANGE_ICON, 'התמונה'],
+  [S.GROUP_CHANGE_DESCRIPTION, 'התיאור'],
+  [S.GROUP_CHANGE_RESTRICT, 'הרשאות עריכת הפרטים'],
+  [S.GROUP_CHANGE_ANNOUNCE, 'הרשאות שליחת ההודעות'],
+  [S.GROUP_MEMBER_ADD_MODE, 'הרשאות הוספת המשתתפים'],
+  [S.GROUP_MEMBERSHIP_JOIN_APPROVAL_MODE, 'אישור ההצטרפות'],
+].filter(([k]) => typeof k === 'number'))
+const SELF_EDIT_GRACE = 2 * 60000
+
 const phoneOf = jid => (jid && jid.endsWith('@s.whatsapp.net') ? jidDecode(jid)?.user : null)
 
 /** One WhatsApp account connected to the service. */
@@ -69,6 +83,7 @@ export class Bot extends EventEmitter {
     this.groupCache = new Map()
     this.groupsList = null
     this.startupChecked = false
+    this.selfEditUntil = new Map() // updates-group jid -> time until which detail changes are the bot's own
   }
 
   get user () { return users.get(this.userId) }
@@ -199,6 +214,8 @@ export class Bot extends EventEmitter {
       }
     }
     const meta = await this.sock.groupCreate(T.UPDATES_NAME, [])
+    // the bot edits the new group from the user's own account: those changes must not block them
+    this.selfEditUntil.set(meta.id, Date.now() + SELF_EDIT_GRACE)
     users.update(this.userId, { updates_jid: meta.id })
     await this.lockGroup(meta.id)
     await this.sock.groupUpdateDescription(meta.id, T.updatesDescription).catch(() => {})
@@ -223,6 +240,20 @@ export class Bot extends EventEmitter {
     const what = textOf(normalizeMessageContent(msg.message)) || getContentType(normalizeMessageContent(msg.message)) || ''
     this.log('wrote in the updates group – blocking')
     await this.block(`נחסם: נכתבה הודעה בקבוצת העדכונים${what ? ` ("${what.slice(0, 60)}")` : ''}`, T.blocked(process.env.SITE_URL || SITE_URL))
+  }
+
+  /** Was this group notification made by the user's own account (any of their devices)? */
+  isMine (msg) {
+    if (msg.key.fromMe) return true
+    const me = [this.sock?.user?.id, this.sock?.user?.lid].filter(Boolean)
+    const author = [msg.key.participant, msg.key.participantAlt, msg.participant].filter(Boolean)
+    return author.some(a => me.some(m => areJidsSameUser(a, m)))
+  }
+
+  /** The user changed the updates group's details (name, picture, description, settings): block. */
+  async blockForEditing (what) {
+    this.log(`changed the updates group (${what}) – blocking`)
+    await this.block(`נחסם: שונו פרטי קבוצת העדכונים (${what})`, T.blocked(process.env.SITE_URL || SITE_URL))
   }
 
   /**
@@ -260,13 +291,22 @@ export class Bot extends EventEmitter {
     const u = this.user
     if (!u) return
     for (const msg of messages) {
-      if (!msg.message || !msg.key?.remoteJid) continue
-      const jid = msg.key.remoteJid
+      const jid = msg.key?.remoteJid
+      if (!jid) continue
+      // group notifications arrive as type 'append'; their timestamp says when the change was made
+      if (jid === u.updates_jid && DETAIL_CHANGES.has(msg.messageStubType)) {
+        const at = Number(msg.messageTimestamp) * 1000 || Date.now()
+        const own = (this.selfEditUntil.get(jid) || 0) > at
+        if (!own && this.isMine(msg)) await this.blockForEditing(DETAIL_CHANGES.get(msg.messageStubType))
+        if (this.user?.status === 'blocked') return
+        continue
+      }
+      if (!msg.message) continue
       if (jid === 'status@broadcast' || jid.endsWith('@newsletter')) continue
       if (this.sentIds.has(msg.key.id)) continue
       this.rememberSender(msg)
       if (jid === u.updates_jid) {
-        if (type === 'notify' && msg.key.fromMe && isWriting(msg)) await this.blockForWriting(msg)
+        if (type === 'notify' && msg.key.fromMe && isWriting(msg)) { await this.blockForWriting(msg); return }
         continue
       }
       if (type !== 'notify') continue
