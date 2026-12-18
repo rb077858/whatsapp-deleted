@@ -4,7 +4,7 @@ import QRCode from 'qrcode'
 import makeWASocket, { Browsers, DisconnectReason, useMultiFileAuthState, makeCacheableSignalKeyStore, jidDecode } from 'baileys'
 import { PENDING_DIR, SESSIONS_DIR } from './config.js'
 import { users, kvGet, events } from './db.js'
-import { Bot, baileysLogger } from './bot.js'
+import { Bot, baileysLogger, waVersion } from './bot.js'
 
 const JOIN_TIMEOUT = 3 * 60000
 const MAX_PENDING_JOINS = 3
@@ -120,7 +120,9 @@ export async function startJoin (joinId, { method, phone, invite, relink }, upda
 
   const connect = async () => {
     const { state, saveCreds } = await useMultiFileAuthState(dir)
+    const version = await waVersion()
     sock = makeWASocket({
+      ...(version ? { version } : {}),
       auth: { creds: state.creds, keys: makeCacheableSignalKeyStore(state.keys, baileysLogger) },
       logger: baileysLogger,
       browser: Browsers.macOS('Chrome'),

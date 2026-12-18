@@ -5,7 +5,8 @@ import { EventEmitter } from 'node:events'
 import pino from 'pino'
 import makeWASocket, {
   Browsers, DisconnectReason, useMultiFileAuthState, makeCacheableSignalKeyStore,
-  normalizeMessageContent, getContentType, downloadMediaMessage, jidDecode, proto, getBinaryNodeChild
+  normalizeMessageContent, getContentType, downloadMediaMessage, jidDecode, proto, getBinaryNodeChild,
+  fetchLatestWaWebVersion
 } from 'baileys'
 import { SESSIONS_DIR, TMP_DIR, BOT_NAME, BACKUP_SUFFIX } from './config.js'
 import { users, backups, msgmap, contacts, events } from './db.js'
@@ -14,6 +15,20 @@ import { SITE_URL } from './config.js'
 import { maxMediaBytes, mediaAllowed, withMediaSlot, skipped } from './guard.js'
 
 export const baileysLogger = pino({ level: process.env.BAILEYS_LOG || 'silent' })
+
+// WhatsApp rejects clients that report an old WhatsApp Web version (error 405, no QR code).
+// Ask for the current version, cached for 6 hours; if that fails, Baileys uses its built-in one.
+let waVersionCache = null
+export async function waVersion () {
+  if (waVersionCache && Date.now() - waVersionCache.at < 6 * 3600e3) return waVersionCache.version
+  try {
+    const { version } = await fetchLatestWaWebVersion({})
+    if (Array.isArray(version)) waVersionCache = { version, at: Date.now() }
+    return version
+  } catch {
+    return waVersionCache?.version
+  }
+}
 
 const MEDIA_TYPES = {
   imageMessage: 'image',
@@ -68,7 +83,9 @@ export class Bot extends EventEmitter {
       this.log('no registered credentials, marking as logged out')
       return this.handleLoggedOut()
     }
+    const version = await waVersion()
     const sock = makeWASocket({
+      ...(version ? { version } : {}),
       auth: { creds: state.creds, keys: makeCacheableSignalKeyStore(state.keys, baileysLogger) },
       logger: baileysLogger,
       browser: Browsers.macOS('Chrome'),
